@@ -499,7 +499,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
     st.input_lang = Some(0x0409);
-    st.input_layout = "ENG".into();
+    st.input_layout = smooth_core::input_language::label(0x0409, "en");
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),
         None => None,

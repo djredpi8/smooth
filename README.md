@@ -1,3 +1,16 @@
+## Smooth для Windows 11 · RU / EN
+
+В этой сборке язык ввода активного окна виден рядом с часами. Нажмите на код языка и выберите раскладку из списка. Текущая отмечена галочкой. Сочетания клавиш для смены языка обрабатывает Windows.
+
+- Язык интерфейса можно выбрать в **Settings → General → Language → Русский**.
+- Индикатор включён по умолчанию. Его можно скрыть в **Настройки → Панель → Раскладка клавиатуры**.
+- Сборки этой версии доступны в [Actions](https://github.com/djredpi8/smooth/actions/workflows/ci.yml). Откройте успешный запуск для нужной ветки и скачайте **smooth-x64** в разделе Artifacts.
+- Ссылки на релизы ниже и встроенное обновление ведут в исходный проект. При обновлении через приложение изменения форка могут пропасть.
+
+За основу взяты [изменения thatsblake](https://github.com/fursonek/smooth/pull/491) на коммите `c1c2100`.
+
+---
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>

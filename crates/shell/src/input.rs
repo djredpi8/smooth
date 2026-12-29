@@ -456,6 +456,8 @@ impl App {
                         Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
                         Act::App(id) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) => self.act(Act::CloseWindow(w), at),
+                        // The sound on the bar.
+                        Act::Toggle(What::Quick(Quick::Sound)) => self.mute(),
                         _ => {}
                     },
                 }
@@ -624,6 +626,11 @@ impl App {
         if steps > 0 {
             self.st.sound.muted = false;
         }
+        self.volume_shown();
+    }
+    fn mute(&mut self) {
+        let _ = self.to.audio.send(audio::Cmd::ToggleMute);
+        self.st.sound.muted ^= true;
         self.volume_shown();
     }
     fn volume_shown(&mut self) {
@@ -991,11 +998,7 @@ impl App {
             }
             Key::VolumeUp => self.volume(2),
             Key::VolumeDown => self.volume(-2),
-            Key::Mute => {
-                let _ = self.to.audio.send(audio::Cmd::ToggleMute);
-                self.st.sound.muted ^= true;
-                self.volume_shown();
-            }
+            Key::Mute => self.mute(),
             Key::Switch(back) => {
                 if self.st.switch.is_empty() {
                     self.windows();

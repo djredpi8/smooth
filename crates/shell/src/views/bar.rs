@@ -284,7 +284,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
-            let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+            // Without Wi-Fi there are no networks to choose from.
+            let page = if st.net.wifi.is_some() { Quick::Wifi } else { Quick::Main };
+            let now = if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name };
+            chunk(f, tr("Network"), now.into(), Act::Toggle(What::Quick(page)), &mut |f| f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }));
+            let now = if st.sound.muted { tr("Muted").to_string() } else { percent(st.sound.volume) };
+            chunk(f, tr("Sound"), now, Act::Toggle(What::Quick(Quick::Sound)), &mut |f| f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }));
+            let now = st.battery.map_or(String::new(), |b| format!("{}%", b.percent));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
@@ -294,14 +300,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.icon(g::CAMERA, 13.0, c.good);
                     f.gap(7.0);
                 }
-                f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
-                f.gap(8.0);
-                f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {
-                    f.gap(8.0);
                     f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
                     f.gap(3.0);
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
+                } else {
+                    f.icon(g::MORE, 15.0, c.text);
                 }
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));

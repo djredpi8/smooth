@@ -56,7 +56,9 @@ this pace. The numbers come from what other programs keep on your computer: [T3 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
-**Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
+**Quick settings** open from the end of the bar. The network and the sound have a button of their own there: a click shows the
+networks to join, or the outputs to play through. The wheel changes the volume and a middle click mutes. Paired headphones and
+speakers connect with a click under *Bluetooth*. There are also a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
@@ -177,7 +179,9 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
   Alt+Tab behave as usual there.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
-  battery, laptop brightness, joining a Wi-Fi network.
+  battery, laptop brightness, joining a Wi-Fi network, connecting Bluetooth headphones.
+- Mice, keyboards and controllers cannot be connected from the Bluetooth list. Windows has a way to ask only for sound; the others
+  connect by themselves when they are used.
 - Not tried at all: touch screens, input method editors, games in exclusive full screen, ARM64.
 
 ## The code

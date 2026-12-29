@@ -59,7 +59,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
         }
         Quick::Wifi | Quick::Bluetooth => 440.0,
         Quick::Tray => (PAD * 2.0 + 48.0 + tray(st).len().max(1) as f32 * 46.0).min(500.0),
-        Quick::Sound => (PAD * 2.0 + 48.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
+        Quick::Sound => (PAD * 2.0 + 48.0 + 50.0 + 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)).min(620.0),
         Quick::Power => PAD * 2.0 + 48.0 + if st.battery.is_some() { 76.0 } else { 0.0 } + if st.mode.is_some() { 28.0 + 40.0 + 12.0 } else { 0.0 } + 28.0 + st.plans.len() as f32 * 42.0 + 44.0,
     };
     (W, h.min(ctx.h - 24.0))
@@ -83,8 +83,10 @@ pub fn draw(ui: &mut Ui, q: Quick) {
         Quick::Bluetooth => bluetooth(ui, a),
         Quick::Sound => {
             let mut a = a;
-            head(ui, &mut a, tr("Sound"), None);
             let st = ui.st;
+            head(ui, &mut a, tr("Sound"), (!st.sound.device.is_empty()).then_some((!st.sound.muted, Act::Mute)));
+            volume(ui, a.cut_top(38.0));
+            a.cut_top(12.0);
             ui.out.body = Some((a, 28.0 + st.sound.devices.len() as f32 * 44.0 + 44.0 + session_height(st)));
         }
         Quick::Power => power(ui, a),
@@ -102,23 +104,27 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, switch: Option<(bool, Act)>) {
     ui.text(title, h, 15.0, 600, ui.c.text);
 }
 
-/// A wide tile: the left part switches, the arrow leads further.
+/// The volume of everything.
+fn volume(ui: &mut Ui, r: Rect) {
+    let s = &ui.st.sound;
+    ui.slider(r, if s.muted { 0.0 } else { s.volume }, Some(volume_glyph(ui.st)), tr("Volume"), Slide::Volume);
+}
+
+/// A wide tile. It leads further; its round icon switches, when there is something to switch.
 #[allow(clippy::too_many_arguments)]
-fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act: Act, more: Option<Act>) {
+fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, open: Act, switch: Option<Act>) {
     let c = ui.c;
     ui.p.fill(r, 17.0, if on { c.accent.alpha(0.24) } else { c.card });
-    let s = ui.spot(r, &format!("{title}: {sub}"), 17.0, act);
-    s.role = Role::Toggle(on);
+    ui.spot(r, &format!("{title}: {sub}"), 17.0, open);
     let mut a = r.inset(11.0, 0.0);
     let i = a.cut_left(36.0).center(36.0, 36.0);
     ui.p.circle(i.cx(), i.cy(), 18.0, if on { c.accent } else { c.track });
     ui.p.icon(glyph, i, 16.0, if on { c.on_accent } else { c.text });
-    a.cut_left(10.0);
-    if let Some(m) = more {
-        let b = a.cut_right(22.0);
-        ui.p.icon(g::RIGHT, b, 11.0, c.dim);
-        ui.spot(rect(b.x - 6.0, r.y, r.right() - b.x + 6.0, r.h), &format!("{title}: {}", tr("more")), 17.0, m);
+    if let Some(act) = switch {
+        ui.spot(i.inset(-3.0, -3.0), title, 21.0, act).role = Role::Toggle(on);
     }
+    a.cut_left(10.0);
+    ui.p.icon(g::RIGHT, a.cut_right(22.0), 11.0, c.dim);
     ui.text(title, rect(a.x, a.cy() - 18.0, a.w, 18.0), 13.0, 600, c.text);
     ui.text(sub, rect(a.x, a.cy() + 1.0, a.w, 16.0), 11.5, 400, c.dim);
 }
@@ -150,18 +156,9 @@ fn main(ui: &mut Ui, mut a: Rect) {
     let name = if n.name.is_empty() { tr("Not connected") } else { &n.name };
     match n.wifi {
         Some(on) if n.wireless || n.name.is_empty() => {
-            wide(ui, row[0], if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Wifi(!on), Some(Act::Open(What::Quick(Quick::Wifi))))
+            wide(ui, row[0], if on { net_glyph(st) } else { g::WIFI[0] }, "Wi-Fi", if on { name } else { tr("Off") }, on, Act::Open(What::Quick(Quick::Wifi)), Some(Act::Wifi(!on)))
         }
-        w => wide(
-            ui,
-            row[0],
-            net_glyph(st),
-            tr("Network"),
-            name,
-            n.online,
-            if w.is_some() { Act::Open(What::Quick(Quick::Wifi)) } else { Act::Url("ms-settings:network".into()) },
-            w.map(|_| Act::Open(What::Quick(Quick::Wifi))),
-        ),
+        w => wide(ui, row[0], net_glyph(st), tr("Network"), name, n.online, if w.is_some() { Act::Open(What::Quick(Quick::Wifi)) } else { Act::Url("ms-settings:network".into()) }, None),
     }
     let bt = n.bluetooth.unwrap_or(false);
     let sub = match n.devices.iter().find(|d| d.connected) {
@@ -170,7 +167,8 @@ fn main(ui: &mut Ui, mut a: Rect) {
         Some(d) => &d.name,
         None => tr("On"),
     };
-    wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
+    let open = if n.bluetooth.is_some() { Act::Open(What::Quick(Quick::Bluetooth)) } else { Act::Url("ms-settings:bluetooth".into()) };
+    wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, open, n.bluetooth.map(|_| Act::Bluetooth(!bt)));
     a.cut_top(8.0);
     let row = a.cut_top(62.0).columns(2, 8.0);
     let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
@@ -181,21 +179,21 @@ fn main(ui: &mut Ui, mut a: Rect) {
         tr("Sound"),
         out.map_or(tr("No output"), |d| &d.name),
         !st.sound.muted && out.is_some(),
-        Act::Mute,
-        Some(Act::Open(What::Quick(Quick::Sound))),
+        Act::Open(What::Quick(Quick::Sound)),
+        out.map(|_| Act::Mute),
     );
     let plan = st.mode.map(mode_name).or(st.plans.iter().find(|p| p.active).map(|p| p.name.as_str())).unwrap_or("");
     let saver = st.battery.is_some_and(|b| b.saver) || st.mode == Some(Mode::Efficiency);
-    wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
+    wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), None);
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
         ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
         a.cut_top(10.0);
     }
-    let mut volume = a.cut_top(38.0);
-    let button = volume.cut_right(38.0);
-    volume.cut_right(6.0);
-    ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    let mut level = a.cut_top(38.0);
+    let button = level.cut_right(38.0);
+    level.cut_right(6.0);
+    volume(ui, level);
     a.cut_top(10.0);
 
     let label = tr("Volume mixer");
@@ -376,21 +374,34 @@ pub fn body(ui: &mut Ui, q: Quick) {
             for w in &st.net.networks {
                 let r = a.cut_top(48.0).inset(0.0, 2.0);
                 let ask = w.secure && !w.known;
-                ui.spot(r, &w.ssid, 12.0, if w.connected { Act::Disconnect } else { Act::Connect(w.ssid.clone(), ask) }).role = Role::Radio(w.connected);
+                let joining = st.net.joining.as_deref() == Some(&w.ssid);
+                let act = match w.connected {
+                    // A second click must not call it off.
+                    _ if joining => Act::None,
+                    true => Act::Disconnect,
+                    false => Act::Connect(w.ssid.clone(), ask),
+                };
+                let (sub, col) = match () {
+                    _ if joining => (tr("Connecting…"), c.dim),
+                    _ if w.connected => (tr("Connected"), c.dim),
+                    _ if st.net.failed.as_deref() == Some(&w.ssid) => (tr("Could not connect"), c.warn),
+                    _ => ("", c.dim),
+                };
+                let s = ui.spot(r, &w.ssid, 12.0, act);
+                s.role = Role::Radio(w.connected);
+                s.detail = sub.into();
                 let mut r = r.inset(12.0, 0.0);
                 ui.p.icon(g::WIFI[(w.signal as usize / 25).clamp(1, 4)], r.cut_left(20.0), 16.0, if w.connected { c.accent } else { c.text });
                 r.cut_left(12.0);
                 if w.secure {
                     ui.p.icon(g::LOCK, r.cut_right(18.0), 11.0, c.faint);
                 }
-                if w.connected {
-                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                    ui.text(tr("Connected"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
-                } else if st.net.failed.as_deref() == Some(&w.ssid) {
-                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 400, c.text);
-                    ui.text(tr("Could not connect"), rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.warn);
+                let weight = if w.connected { 600 } else { 400 };
+                if sub.is_empty() {
+                    ui.text(&w.ssid, r, 13.0, weight, c.text);
                 } else {
-                    ui.text(&w.ssid, r, 13.0, 400, c.text);
+                    ui.text(&w.ssid, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, weight, c.text);
+                    ui.text(sub, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, col);
                 }
                 if st.wifi_ask.as_deref() == Some(&w.ssid) {
                     let mut f = a.cut_top(46.0).inset(0.0, 4.0);
@@ -402,14 +413,31 @@ pub fn body(ui: &mut Ui, q: Quick) {
         }
         Quick::Bluetooth => {
             for d in &st.net.devices {
-                let mut r = a.cut_top(48.0).inset(12.0, 2.0);
-                ui.p.icon(g::BLUETOOTH, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
+                let r = a.cut_top(48.0).inset(0.0, 2.0);
+                let linking = st.net.linking.as_ref().filter(|l| l.0 == d.address);
+                let known = !d.address.is_empty();
+                let (sub, col) = match linking {
+                    Some((_, true)) => (tr("Connecting…"), c.dim),
+                    Some(_) => (tr("Disconnecting…"), c.dim),
+                    None if known && st.net.unlinked.as_ref() == Some(&d.address) => (tr("That did not work"), c.warn),
+                    None if d.connected => (tr("Connected"), c.dim),
+                    None => (tr("Paired"), c.dim),
+                };
+                // The others connect when they are switched on or used; Windows cannot be asked to do it.
+                if d.sound && known {
+                    let act = if linking.is_some() { Act::None } else { Act::Link(d.address.clone(), !d.connected) };
+                    let s = ui.spot(r, &d.name, 12.0, act);
+                    s.role = Role::Toggle(d.connected);
+                    s.detail = sub.into();
+                }
+                let mut r = r.inset(12.0, 0.0);
+                ui.p.icon(if d.sound { g::HEADPHONES } else { g::BLUETOOTH }, r.cut_left(20.0), 15.0, if d.connected { c.accent } else { c.dim });
                 r.cut_left(12.0);
                 if let Some(b) = d.battery {
                     ui.right(&format!("{b}%"), r.cut_right(44.0), 12.5, 600, c.dim);
                 }
                 ui.text(&d.name, rect(r.x, r.y + 4.0, r.w, 20.0), 13.0, 600, c.text);
-                ui.text(if d.connected { tr("Connected") } else { tr("Paired") }, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, c.dim);
+                ui.text(sub, rect(r.x, r.y + 22.0, r.w, 16.0), 11.5, 400, col);
             }
         }
         Quick::Sound => {

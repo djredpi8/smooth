@@ -197,6 +197,8 @@ pub enum Act {
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
+    /// Connect a Bluetooth device for sound, or let it go.
+    Link(String, bool),
     Output(String),
     Mixer,
     Mute,

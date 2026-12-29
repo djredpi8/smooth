@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Not released yet
+
+### New
+
+- The network and the sound have their own buttons on the bar. A click goes straight to the Wi-Fi networks or to the outputs, and a
+  middle click on the sound mutes it.
+- Paired Bluetooth headphones and speakers can be connected and disconnected in quick settings, under Bluetooth.
+- The sound page has the volume and a switch to mute.
+
+### Better
+
+- The large tiles in quick settings open their page. Their round icon switches Wi-Fi, Bluetooth or the sound on and off.
+- The Wi-Fi list says when it is connecting, and also when a network you have used before could not be joined.
+
+### Fixed
+
+- Choosing another network while a password is being tried no longer reports the wrong one as failed.
+
 ## 0.5.0
 
 ### New

@@ -1,5 +1,5 @@
 //! Connection, Wi-Fi networks, Bluetooth.
-use crate::Post;
+use crate::{btaudio, Post};
 use std::sync::mpsc::{channel, Sender};
 use std::time::Duration;
 use windows::core::*;
@@ -24,7 +24,13 @@ pub struct Wifi {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Bluetooth {
     pub name: String,
+    pub address: String,
+    /// The same for everything Windows knows about this device.
+    pub container: Option<GUID>,
+    /// Headphones and speakers are connected when sound can go there, whatever else holds the link.
     pub connected: bool,
+    /// It can be connected and let go from here.
+    pub sound: bool,
     pub battery: Option<u8>,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -41,9 +47,15 @@ pub struct Net {
     pub networks: Vec<Wifi>,
     /// Windows wants the location permission before it lists networks.
     pub blocked: bool,
+    /// The network that is being joined.
+    pub joining: Option<String>,
     /// The network that could not be joined last time.
     pub failed: Option<String>,
     pub devices: Vec<Bluetooth>,
+    /// The address of the device that is being connected (`true`) or let go.
+    pub linking: Option<(String, bool)>,
+    /// The device with which that did not work last time.
+    pub unlinked: Option<String>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -53,9 +65,54 @@ pub enum Cmd {
     WifiPower(bool),
     BluetoothPower(bool),
     Connect(String, Option<String>),
-    /// See whether joining this network has worked; so many looks are left.
-    Check(String, u8),
+    /// See whether joining a network has worked.
+    Check(Join),
     Disconnect,
+    /// Connect a device for sound, or let it go.
+    Link(String, bool),
+    /// See whether that has worked.
+    Linked(Link),
+}
+/// An attempt to join a network.
+#[derive(Clone, Debug)]
+pub struct Join {
+    ssid: String,
+    /// Its password has just been typed and may be wrong.
+    fresh: bool,
+    attempt: u32,
+    /// So many looks are left.
+    left: u8,
+}
+#[derive(Clone, Debug)]
+pub struct Link {
+    address: String,
+    on: bool,
+    /// Whether a driver took the request.
+    asked: bool,
+    attempt: u32,
+    left: u8,
+}
+
+/// What a look at a network that is being joined means.
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Joined,
+    Wait,
+    Failed,
+    /// Something else was asked for in the meantime, so nobody is told. A password nobody has seen working is forgotten.
+    Dropped,
+    Stale,
+}
+/// `now`: the attempt that counts, and the network it is about while it lasts.
+fn verdict(j: &Join, connected: bool, now: (u32, Option<&str>)) -> Verdict {
+    match (connected, j.attempt == now.0) {
+        (true, true) => Verdict::Joined,
+        (false, true) if j.left > 0 => Verdict::Wait,
+        (false, true) => Verdict::Failed,
+        // A newer attempt at the same network has a password of its own.
+        (false, false) if now.1 != Some(&j.ssid) => Verdict::Dropped,
+        _ => Verdict::Stale,
+    }
 }
 
 fn radio(kind: RadioKind) -> Option<Radio> {
@@ -142,18 +199,21 @@ impl Wlan {
             Ok(out)
         }
     }
-    /// `true` when a new password is being tried.
-    fn connect(&self, ssid: &str, password: Option<&str>) -> bool {
+    /// `None` when it could not even be tried, `Some(true)` when with a new password.
+    fn connect(&self, ssid: &str, password: Option<&str>) -> Option<bool> {
         let list = self.list().unwrap_or_default();
         // Gone since the list was shown.
-        let Some(w) = list.iter().find(|w| w.ssid == ssid) else { return false };
+        let w = list.iter().find(|w| w.ssid == ssid)?;
         let save = |xml: String, replace: bool| unsafe {
             let mut why = 0;
-            WlanSetProfile(self.handle, &self.interface, 0, &HSTRING::from(xml), None, replace, None, &mut why);
+            WlanSetProfile(self.handle, &self.interface, 0, &HSTRING::from(xml), None, replace, None, &mut why) == 0
         };
         let name = match password {
             Some(p) => {
-                save(profile(ssid, p), true);
+                // Windows says at once when it cannot be a password, for one that is too short.
+                if !save(profile(ssid, p), true) {
+                    return None;
+                }
                 ssid
             }
             None if w.known => &w.profile,
@@ -161,12 +221,17 @@ impl Wlan {
                 save(profile(ssid, ""), false);
                 ssid
             }
-            None => return false,
+            None => return None,
         };
         let name = HSTRING::from(name);
         let c = WLAN_CONNECTION_PARAMETERS { wlanConnectionMode: wlan_connection_mode_profile, strProfile: PCWSTR(name.as_ptr()), dot11BssType: dot11_BSS_type_any, ..Default::default() };
-        unsafe { WlanConnect(self.handle, &self.interface, &c, None) };
-        password.is_some()
+        if unsafe { WlanConnect(self.handle, &self.interface, &c, None) } != 0 {
+            if password.is_some() {
+                self.forget(ssid);
+            }
+            return None;
+        }
+        Some(password.is_some())
     }
     fn forget(&self, profile: &str) {
         unsafe {
@@ -196,15 +261,20 @@ fn profile(ssid: &str, password: &str) -> String {
 
 fn paired() -> Vec<Bluetooth> {
     const CONNECTED: &HSTRING = h!("System.Devices.Aep.IsConnected");
+    const CONTAINER: &HSTRING = h!("System.Devices.Aep.ContainerId");
+    const ADDRESS: &HSTRING = h!("System.Devices.Aep.DeviceAddress");
     const BATTERY: &HSTRING = h!("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2");
     let ask = |selector: Result<HSTRING>| -> Result<Vec<Bluetooth>> {
-        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone()].into();
+        let props: windows_collections::IIterable<HSTRING> = vec![CONNECTED.clone(), CONTAINER.clone(), ADDRESS.clone()].into();
         let all = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector?, &props)?.join()?;
         Ok(all
             .into_iter()
             .filter_map(|d| {
-                let on = d.Properties().ok()?.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
-                Some(Bluetooth { name: d.Name().ok()?.to_string(), connected: on, battery: None })
+                let p = d.Properties().ok()?;
+                let connected = p.Lookup(CONNECTED).ok().and_then(|v| v.cast::<windows::Foundation::IReference<bool>>().ok()?.Value().ok()).unwrap_or(false);
+                let container = p.Lookup(CONTAINER).ok().and_then(|v| v.cast::<windows::Foundation::IReference<GUID>>().ok()?.Value().ok());
+                let address = p.Lookup(ADDRESS).ok().and_then(|v| v.cast::<windows::Foundation::IReference<HSTRING>>().ok()?.Value().ok()).unwrap_or_default().to_string();
+                Some(Bluetooth { name: d.Name().ok()?.to_string(), address, container, connected, sound: false, battery: None })
             })
             .collect())
     };
@@ -213,6 +283,12 @@ fn paired() -> Vec<Bluetooth> {
         match out.iter_mut().find(|o| o.name == d.name) {
             Some(o) => o.connected |= d.connected,
             None => out.push(d),
+        }
+    }
+    let ends = if out.is_empty() { vec![] } else { btaudio::ends() };
+    for d in &mut out {
+        if let Some(on) = btaudio::active(&ends, d.container, &d.address) {
+            (d.sound, d.connected) = (true, on);
         }
     }
     // Battery levels hang on a driver-level device with a similar name.
@@ -261,39 +337,87 @@ pub fn start(post: Post<Net>) -> Sender<Cmd> {
         }
         let mut net = Net::default();
         let mut last = None;
+        // Counts what was asked for, so that a late look at an earlier attempt says nothing about this one.
+        let (mut joins, mut links) = (0, 0);
         let mut cmd = Cmd::Refresh;
         loop {
             let scan = matches!(cmd, Cmd::Scan);
             match cmd {
-                Cmd::WifiPower(on) => power(RadioKind::WiFi, on),
-                Cmd::BluetoothPower(on) => power(RadioKind::Bluetooth, on),
-                Cmd::Connect(ssid, pw) => {
-                    net.failed = None;
-                    if Wlan::open().is_some_and(|w| w.connect(&ssid, pw.as_deref())) {
-                        later(&own, 1500, Cmd::Check(ssid, 10));
-                    }
-                    later(&own, 2500, Cmd::Scan);
+                Cmd::WifiPower(on) => {
+                    joins += 1;
+                    (net.joining, net.failed) = (None, None);
+                    power(RadioKind::WiFi, on)
                 }
-                Cmd::Check(ssid, left) => {
-                    if let Some(w) = Wlan::open() {
-                        let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == ssid && w.connected));
-                        if on {
-                            later(&own, 0, Cmd::Scan);
-                        } else if left > 0 {
-                            later(&own, 1500, Cmd::Check(ssid, left - 1));
-                        } else {
-                            // A wrong password must not stay, or nobody would be asked for the right one.
-                            w.forget(&ssid);
-                            net.failed = Some(ssid);
-                            later(&own, 0, Cmd::Scan);
+                Cmd::BluetoothPower(on) => {
+                    links += 1;
+                    (net.linking, net.unlinked) = (None, None);
+                    power(RadioKind::Bluetooth, on)
+                }
+                Cmd::Connect(ssid, pw) => {
+                    joins += 1;
+                    (net.joining, net.failed) = (None, None);
+                    match Wlan::open().and_then(|w| w.connect(&ssid, pw.as_deref())) {
+                        Some(fresh) => {
+                            net.joining = Some(ssid.clone());
+                            later(&own, 1000, Cmd::Check(Join { ssid, fresh, attempt: joins, left: 15 }));
                         }
+                        None => net.failed = Some(ssid),
+                    }
+                }
+                Cmd::Check(j) => {
+                    if let Some(w) = Wlan::open() {
+                        let on = w.list().is_ok_and(|l| l.iter().any(|w| w.ssid == j.ssid && w.connected));
+                        let v = verdict(&j, on, (joins, net.joining.as_deref()));
+                        // A wrong password must not stay, or nobody would be asked for the right one.
+                        if j.fresh && matches!(v, Verdict::Failed | Verdict::Dropped) {
+                            w.forget(&j.ssid);
+                        }
+                        match v {
+                            Verdict::Wait => later(&own, 1000, Cmd::Check(Join { left: j.left - 1, ..j })),
+                            Verdict::Joined | Verdict::Failed => {
+                                net.joining = None;
+                                net.failed = (v == Verdict::Failed).then_some(j.ssid);
+                                later(&own, 0, Cmd::Scan);
+                            }
+                            Verdict::Dropped | Verdict::Stale => {}
+                        }
+                    } else if j.attempt == joins {
+                        // The adapter was pulled out.
+                        net.joining = None;
                     }
                 }
                 Cmd::Disconnect => unsafe {
+                    joins += 1;
+                    net.joining = None;
                     if let Some(w) = Wlan::open() {
                         WlanDisconnect(w.handle, &w.interface, None);
                     }
+                    later(&own, 1000, Cmd::Scan);
                 },
+                Cmd::Link(address, on) => {
+                    links += 1;
+                    net.unlinked = None;
+                    let device = net.devices.iter().find(|d| d.address == address);
+                    net.linking = device.map(|_| (address.clone(), on));
+                    if let Some(container) = device.map(|d| d.container) {
+                        let (send, attempt) = (own.clone(), links);
+                        // The driver answers when it is done, which takes seconds for headphones that are away.
+                        crate::util::thread("bluetooth", move || {
+                            let asked = btaudio::set(container, &address, on);
+                            let _ = send.send(Cmd::Linked(Link { address, on, asked, attempt, left: 8 }));
+                        });
+                    }
+                }
+                Cmd::Linked(l) if l.attempt == links => {
+                    net.devices = paired();
+                    let done = net.devices.iter().any(|d| d.address == l.address && d.connected == l.on);
+                    if !done && l.asked && l.left > 0 {
+                        later(&own, 1000, Cmd::Linked(Link { left: l.left - 1, ..l }));
+                    } else {
+                        net.linking = None;
+                        net.unlinked = (!done).then_some(l.address);
+                    }
+                }
                 _ => {}
             }
             status(&mut net);
@@ -331,6 +455,21 @@ fn later(tx: &Sender<Cmd>, ms: u64, c: Cmd) {
 
 #[cfg(test)]
 mod tests {
+    use super::{verdict, Join, Verdict};
+
+    #[test]
+    fn only_the_last_attempt_counts() {
+        let j = |left| Join { ssid: "a".into(), fresh: true, attempt: 1, left };
+        assert_eq!(verdict(&j(3), true, (1, Some("a"))), Verdict::Joined);
+        assert_eq!(verdict(&j(3), false, (1, Some("a"))), Verdict::Wait);
+        assert_eq!(verdict(&j(0), false, (1, Some("a"))), Verdict::Failed);
+        // Another network was chosen, or none.
+        assert_eq!(verdict(&j(3), false, (2, Some("b"))), Verdict::Dropped);
+        assert_eq!(verdict(&j(3), false, (2, None)), Verdict::Dropped);
+        // The same one with another password, which must not be forgotten.
+        assert_eq!(verdict(&j(0), false, (2, Some("a"))), Verdict::Stale);
+        assert_eq!(verdict(&j(0), true, (2, Some("b"))), Verdict::Stale);
+    }
     #[test]
     fn names_cannot_break_the_profile() {
         let p = super::profile("a<b>&\"c", "p&<w");

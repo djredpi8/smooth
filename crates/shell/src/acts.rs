@@ -275,11 +275,17 @@ impl App {
                     self.dirty |= topic::VIEW;
                 } else {
                     self.st.wifi_ask = None;
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, None));
+                    self.join(ssid, None);
                 }
             }
             Act::Disconnect => {
                 let _ = self.to.net.send(net::Cmd::Disconnect);
+            }
+            Act::Link(address, on) => {
+                self.st.net.linking = Some((address.clone(), on));
+                self.st.net.unlinked = None;
+                let _ = self.to.net.send(net::Cmd::Link(address, on));
+                self.dirty |= topic::NET;
             }
             Act::Output(id) => {
                 self.st.sound.device.clone_from(&id);
@@ -404,6 +410,12 @@ impl App {
         }
     }
 
+    fn join(&mut self, ssid: String, password: Option<String>) {
+        // Shown at once; the network thread says the same a moment later.
+        (self.st.net.joining, self.st.net.failed) = (Some(ssid.clone()), None);
+        let _ = self.to.net.send(net::Cmd::Connect(ssid, password));
+        self.dirty |= topic::NET;
+    }
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
@@ -539,7 +551,8 @@ impl App {
             }
             Field::WifiPassword => {
                 if let Some(ssid) = self.st.wifi_ask.take() {
-                    let _ = self.to.net.send(net::Cmd::Connect(ssid, Some(self.st.draft(f).to_string())));
+                    let password = self.st.draft(f).to_string();
+                    self.join(ssid, Some(password));
                 }
                 clear(self);
                 self.set_field(None);

@@ -3,6 +3,18 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Not released yet
+
+### New
+
+- The network and the sound have their own buttons on the bar. A click goes straight to the Wi-Fi networks or to the outputs, and a
+  middle click on the sound mutes it.
+- The sound page has the volume and a switch to mute.
+
+### Better
+
+- The large tiles in quick settings open their page. Their round icon switches Wi-Fi, Bluetooth, the sound or the VPN on and off.
+
 ## 0.7.0
 
 Nearly all of this was proposed, sent in or reported by you: 773 pull requests and 563 issues were gone through for it. Most of what is new

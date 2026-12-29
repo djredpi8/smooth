@@ -2698,10 +2698,10 @@ impl App {
             if !floats(&self.st, &what) {
                 return Some(s.island(island).unwrap_or_else(|| s.anchor(&self.st)));
             }
-            // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
-            let target = if matches!(what, What::Quick(_)) { &What::Quick(Quick::Main) } else { &what };
             let Some(bar) = s.surface(Slot::Bar(island)).or_else(|| s.surface(Slot::Bar(Island::Pill))) else { return Some(s.anchor(&self.st)) };
-            let button = bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(w) if w == target));
+            let find = |w: &What| bar.page.out.spots.iter().find(|b| matches!(&b.act, Act::Toggle(x) if x == w));
+            // Keyboard shortcuts use the same button as a click, and pages without a button that of the quick settings.
+            let button = find(&what).or_else(|| if matches!(what, What::Quick(_)) { find(&What::Quick(Quick::Main)) } else { None });
             Some(button.map_or(bar.rect, |b| b.r.offset(bar.rect.x, bar.rect.y)))
         });
         let fresh = self.panel() != Some(&what);

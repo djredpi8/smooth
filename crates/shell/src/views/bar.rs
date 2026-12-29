@@ -470,7 +470,24 @@ pub fn opens_quick(st: &State) -> bool {
 }
 /// What they say, in words.
 pub fn status(st: &State) -> Vec<String> {
-    let words = |s: &Symbol| match s {
+    symbols(st).into_iter().filter_map(|s| in_words(st, s)).collect()
+}
+/// The buttons they make, and what each opens: the network and the sound have one of their own, and the others share the last,
+/// which leads to all of the quick settings.
+fn buttons(st: &State) -> Vec<(Vec<Symbol>, Quick)> {
+    let (own, rest): (Vec<_>, Vec<_>) = symbols(st).into_iter().partition(|s| matches!(s, Symbol::Network | Symbol::Sound));
+    let page = |s| match s {
+        Symbol::Sound => Quick::Sound,
+        // Without Wi-Fi there is nothing to choose from.
+        _ if st.net.wifi.is_none() => Quick::Main,
+        _ => Quick::Wifi,
+    };
+    let last = !own.is_empty() || !rest.is_empty();
+    own.into_iter().map(|s| (vec![s], page(s))).chain(last.then_some((rest, Quick::Main))).collect()
+}
+/// What one of them says, in words.
+fn in_words(st: &State, s: Symbol) -> Option<String> {
+    match s {
         Symbol::Microphone => Some(tr("{} is listening").replace("{}", &st.app_name(st.in_use.microphone.first()?))),
         Symbol::Camera => Some(pair(tr("Camera in use"), st.app_name(st.in_use.camera.first()?))),
         Symbol::Network if st.net.flight => Some([tr("Airplane mode"), &st.net.name].join(" ").trim_end().to_string()),
@@ -480,8 +497,32 @@ pub fn status(st: &State) -> Vec<String> {
         Symbol::Sound => Some(format!("{} {}", tr("Volume"), percent(st.sound.volume))),
         Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)),
         _ => None,
-    };
-    symbols(st).iter().filter_map(words).collect()
+    }
+}
+fn symbol(f: &mut Flow, st: &State, s: Symbol) {
+    let c = f.c;
+    match (s, &st.battery) {
+        (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
+        (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
+        // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
+        (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
+        (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
+        (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
+        (Symbol::Battery, Some(b)) => {
+            f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+            let low = b.percent <= Status::LOW && !b.plugged;
+            let number = match st.cfg.status.battery_percent {
+                Percentage::Always => true,
+                Percentage::Low => low,
+                Percentage::Never => false,
+            };
+            if number {
+                f.step(3.0);
+                f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The pinned icons, and how many of them a screen has room for. Without the arrow one place is for the number of the others.
@@ -674,36 +715,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     }
                 });
             }
-            let shown = symbols(st);
-            if !shown.is_empty() {
-                let words = status(st);
-                chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
-                    for (n, s) in shown.iter().enumerate() {
-                        if n > 0 {
-                            f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
-                        }
-                        match (s, &st.battery) {
-                            (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
-                            (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
-                            // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
-                            (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
-                            (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
-                            (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
-                                let low = b.percent <= Status::LOW && !b.plugged;
-                                let number = match st.cfg.status.battery_percent {
-                                    Percentage::Always => true,
-                                    Percentage::Low => low,
-                                    Percentage::Never => false,
-                                };
-                                if number {
-                                    f.step(3.0);
-                                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
-                                }
-                            }
-                            _ => {}
-                        }
+            for (button, page) in buttons(st) {
+                let words: Vec<_> = button.iter().filter_map(|s| in_words(st, *s)).collect();
+                let name = match page {
+                    _ if button == [Symbol::Network] => tr("Network"),
+                    Quick::Sound => tr("Sound"),
+                    _ => tr("Quick settings"),
+                };
+                let tip = if words.is_empty() { name.to_string() } else { words.join(" · ") };
+                chunk(f, name, words.join(comma()), Some(tip), Act::Toggle(What::Quick(page)), &mut |f| {
+                    for (n, s) in button.iter().enumerate() {
+                        f.gap(if n > 0 { 7.0 } else { 0.0 });
+                        symbol(f, st, *s);
+                    }
+                    // Without a battery nothing else would lead to all of them.
+                    if page == Quick::Main && opens_quick(st) && !button.iter().any(|s| matches!(s, Symbol::Network | Symbol::Battery)) {
+                        f.gap(if button.is_empty() { 0.0 } else { 7.0 });
+                        f.icon(g::MORE, 15.0, c.text);
                     }
                 });
             }
@@ -1704,6 +1732,24 @@ mod tests {
         use super::*;
         let st = State::new(Default::default(), plain());
         assert!(matches!(whole(&st, Island::ShowDesktop, 0), Some((_, Act::ShowDesktop))));
+    }
+
+    #[test]
+    fn network_and_sound_have_a_button_of_their_own() {
+        use super::*;
+        let mut st = State::new(Default::default(), plain());
+        let pages = |st: &State| buttons(st).into_iter().map(|b| b.1).collect::<Vec<_>>();
+        // Without Wi-Fi there are no networks to choose from.
+        assert_eq!(pages(&st), [Quick::Main, Quick::Sound, Quick::Main]);
+        st.net.wifi = Some(false);
+        assert_eq!(buttons(&st), [(vec![Symbol::Network], Quick::Wifi), (vec![Symbol::Sound], Quick::Sound), (vec![], Quick::Main)]);
+        // The last one stays when the others are hidden and something is in use, and goes when there is nothing to show.
+        st.cfg.status.show(Symbol::Network, false);
+        st.cfg.status.show(Symbol::Sound, false);
+        st.in_use.camera = vec!["Recorder".into()];
+        assert_eq!(buttons(&st), [(vec![Symbol::Camera], Quick::Main)]);
+        st.in_use.camera.clear();
+        assert_eq!(buttons(&st), []);
     }
 
     #[test]

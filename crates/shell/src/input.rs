@@ -838,6 +838,8 @@ impl App {
                         Act::One(_, w) if self.st.cfg.bar.middle_click_closes => self.act(Act::CloseWindow(w), at),
                         Act::App(id) | Act::One(id, _) => self.act(Act::NewWindow(id), at),
                         Act::Window(w) | Act::CloseWindow(w) => self.close_window(w),
+                        // The sound on the bar.
+                        Act::Toggle(What::Quick(Quick::Sound)) => self.mute(),
                         _ => {}
                     },
                 }
@@ -1242,6 +1244,11 @@ impl App {
         if steps > 0 {
             self.st.sound.muted = false;
         }
+        self.volume_shown();
+    }
+    fn mute(&mut self) {
+        let _ = self.to.audio.send(audio::Cmd::ToggleMute);
+        self.st.sound.muted ^= true;
         self.volume_shown();
     }
     pub fn volume_shown(&mut self) {
@@ -1839,11 +1846,7 @@ impl App {
             }
             Key::VolumeUp => self.volume(2),
             Key::VolumeDown => self.volume(-2),
-            Key::Mute => {
-                let _ = self.to.audio.send(audio::Cmd::ToggleMute);
-                self.st.sound.muted ^= true;
-                self.volume_shown();
-            }
+            Key::Mute => self.mute(),
             Key::Lock(num, on) => self.hint(g::KEYBOARD, if num { "Num Lock" } else { "Caps Lock" }, if on { tr("On") } else { tr("Off") }),
             Key::Switch(back) | Key::SwitchApp(back) => {
                 // Not the list that is left while typing: nothing may match that.
